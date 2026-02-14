@@ -5,130 +5,146 @@ ARCHIVE_DIR="/mnt/archive_big/Videos/Videos/TV"
 TEMP_DIR="$HOME/Downloads/anime_temp"
 
 # Dependencies Check
-if ! command -v jq &> /dev/null; then
-    echo "❌ Error: 'jq' is not installed. Please install it (apk add jq)."
-    exit 1
-fi
+for cmd in jq curl seq; do
+    if ! command -v $cmd &> /dev/null; then
+        echo "❌ Error: '$cmd' is not installed. Please install it."
+        exit 1
+    fi
+done
 
-echo "=== Hillbilly Hexed Ani-Plex (Smart-Season Edition) ==="
+echo "=== Hillbilly Hexed Ani-Plex (Smart Manager v5) ==="
 read -p "Enter Anime Name (exact if possible): " SHOW_QUERY
 
 # --- STEP 0: SMART METADATA LOOKUP ---
 echo "📡  Querying MyAnimeList..."
 JSON_DATA=$(curl -s --get --data-urlencode "q=$SHOW_QUERY" --data "limit=1" "https://api.jikan.moe/v4/anime")
 
-# Extract Raw Title
+# Extract Metadata
 RAW_TITLE=$(echo "$JSON_DATA" | jq -r '.data[0].title')
 TOTAL_EPS=$(echo "$JSON_DATA" | jq -r '.data[0].episodes')
 if [ "$TOTAL_EPS" == "null" ]; then TOTAL_EPS="Unknown"; fi
 
 # --- STEP 0.5: AUTO-SEASON DETECTION ---
-# Defaults
 CLEAN_TITLE="$RAW_TITLE"
 SEASON_NUM="01"
 
-# Regex checks for "Season X", "Xnd Season", etc.
+# Regex checks for Season info
 if [[ "$RAW_TITLE" =~ (.*)\ [Ss]eason\ ([0-9]+) ]]; then
-    # Matches "Title Season 2"
     CLEAN_TITLE="${BASH_REMATCH[1]}"
     SEASON_NUM=$(printf "%02d" "${BASH_REMATCH[2]}")
 elif [[ "$RAW_TITLE" =~ (.*)\ ([0-9]+)(st|nd|rd|th)\ [Ss]eason ]]; then
-    # Matches "Title 2nd Season"
     CLEAN_TITLE="${BASH_REMATCH[1]}"
     SEASON_NUM=$(printf "%02d" "${BASH_REMATCH[2]}")
 elif [[ "$RAW_TITLE" =~ (.*):\ [Ss]eason\ ([0-9]+) ]]; then
-    # Matches "Title: Season 2"
     CLEAN_TITLE="${BASH_REMATCH[1]}"
     SEASON_NUM=$(printf "%02d" "${BASH_REMATCH[2]}")
 fi
 
-# Trim trailing whitespace/colons from Clean Title
+# Clean Title Formatting
 CLEAN_TITLE=$(echo "$CLEAN_TITLE" | sed 's/[:[:space:]]*$//')
+# Sanitize Title for Folder usage (remove / \ :)
+SAFE_TITLE=$(echo "$CLEAN_TITLE" | tr -d ':/\\')
 
 echo "------------------------------------------------"
 echo "🎯  Target: $CLEAN_TITLE"
-echo "📅  Detected Season: $SEASON_NUM"
-echo "🎞️   Episodes: $TOTAL_EPS"
+echo "📅  Season: $SEASON_NUM"
+echo "📂  Dest:   $ARCHIVE_DIR/$SAFE_TITLE/"
 echo "------------------------------------------------"
 
 # 1. Inputs
-read -p "Episode Range (e.g., 1-$TOTAL_EPS, or 'q' to quit): " EP_RANGE
+read -p "Episode Range (e.g., 1-$TOTAL_EPS, or 'q'): " EP_RANGE
 if [[ "$EP_RANGE" =~ ^[Qq]$ ]]; then echo "🚫 Cancelled."; exit 0; fi
 
 read -p "Prefer Dubbed audio? [Y/n]: " PREFER_DUB
 PREFER_DUB=${PREFER_DUB:-y}
 
-# 2. Setup Workspace
-echo "🧹  Cleaning workspace..."
-rm -rf "$TEMP_DIR"
-mkdir -p "$TEMP_DIR"
-cd "$TEMP_DIR" || exit
-
-# 3. Download Logic
-NEW_FOLDER=""
-if [[ "$PREFER_DUB" =~ ^[Yy]$ ]]; then
-    echo "🔍 Attempting DUB download..."
-    ani-cli --dub -d -e "$EP_RANGE" "$SHOW_QUERY"
-    NEW_FOLDER=$(ls -td */ 2>/dev/null | head -n 1 | sed 's/\///')
+# Parse Range into Start/End
+if [[ "$EP_RANGE" == *"-"* ]]; then
+    START=${EP_RANGE%-*}
+    END=${EP_RANGE#*-}
 else
-    echo "⏩  Skipping Dub check."
+    START=$EP_RANGE
+    END=$EP_RANGE
 fi
 
-if [ -z "$NEW_FOLDER" ]; then
-    echo "🔍 Attempting SUB download..."
-    ani-cli -d -e "$EP_RANGE" "$SHOW_QUERY"
-    NEW_FOLDER=$(ls -td */ 2>/dev/null | head -n 1 | sed 's/\///')
-fi
+# Create Archive Folder Immediately
+mkdir -p "$ARCHIVE_DIR/$SAFE_TITLE"
 
-# 4. Final Failure Check
-if [ -z "$NEW_FOLDER" ]; then
-    echo "❌ CRITICAL ERROR: Could not download '$SHOW_QUERY'."
-    exit 1
-fi
+# --- STEP 2: THE SMART LOOP ---
+echo "🔄  Starting Batch Process ($START to $END)..."
 
-echo "✅ Download confirmed. Processing: $NEW_FOLDER"
+for (( i=START; i<=END; i++ )); do
+    # Pad Episode Number (1 -> 01)
+    EP_PAD=$(printf "%02d" $i)
+    
+    # 2a. THE FILE CHECKER
+    # We look for any file containing "s01e01" in the specific show folder
+    CHECK_PATTERN="$ARCHIVE_DIR/$SAFE_TITLE/*s${SEASON_NUM}e${EP_PAD}*"
+    
+    # Check if file exists (expanding the wildcard)
+    if ls $CHECK_PATTERN 1> /dev/null 2>&1; then
+        echo "⏭️   Skipping Ep $EP_PAD (Already exists in Archive)"
+        continue
+    fi
 
-# 5. THE RENAMER (Uses Clean Title & Detected Season)
-cd "$NEW_FOLDER" || exit
-echo "🏷️  Renaming to: $CLEAN_TITLE - s${SEASON_NUM}eXX..."
+    echo "------------------------------------------------"
+    echo "⬇️   Processing Episode $EP_PAD..."
+    echo "------------------------------------------------"
 
-for file in *.{mp4,mkv}; do
-    [ -e "$file" ] || continue
+    # Setup Temp Workspace per episode to keep it clean
+    rm -rf "$TEMP_DIR"
+    mkdir -p "$TEMP_DIR"
+    cd "$TEMP_DIR" || exit
+
+    # 2b. Download Logic (Single Episode Mode)
+    NEW_FOLDER=""
     
-    # Extract Episode Number (last sequence of digits)
-    EP_NUM=$(echo "$file" | grep -oE '[0-9]+' | tail -n 1)
-    EP_NUM_PAD=$(printf "%02d" $EP_NUM)
-    EXT="${file##*.}"
+    # Try Dub
+    if [[ "$PREFER_DUB" =~ ^[Yy]$ ]]; then
+        # We use -e $i to grab just this specific episode
+        ani-cli --dub -d -e "$i" "$SHOW_QUERY"
+        NEW_FOLDER=$(ls -td */ 2>/dev/null | head -n 1 | sed 's/\///')
+    fi
     
-    # Format: Title - s01e01.mp4
-    NEW_NAME="${CLEAN_TITLE} - s${SEASON_NUM}e${EP_NUM_PAD}.${EXT}"
+    # Fallback to Sub
+    if [ -z "$NEW_FOLDER" ]; then
+        if [[ "$PREFER_DUB" =~ ^[Yy]$ ]]; then echo "⚠️  Dub failed, trying Sub..."; fi
+        ani-cli -d -e "$i" "$SHOW_QUERY"
+        NEW_FOLDER=$(ls -td */ 2>/dev/null | head -n 1 | sed 's/\///')
+    fi
+
+    # Check Failure
+    if [ -z "$NEW_FOLDER" ]; then
+        echo "❌  Failed to download Episode $i. Skipping."
+        continue
+    fi
+
+    # 2c. Rename & Move
+    cd "$NEW_FOLDER" || exit
     
-    # Sanitize bad chars (slashes, colons)
-    NEW_NAME=$(echo "$NEW_NAME" | tr -d ':/\\')
+    for file in *.{mp4,mkv}; do
+        [ -e "$file" ] || continue
+        EXT="${file##*.}"
+        
+        # New Standard Name
+        NEW_NAME="${SAFE_TITLE} - s${SEASON_NUM}e${EP_PAD}.${EXT}"
+        
+        echo "📦  Moving to Archive: $NEW_NAME"
+        mv -n "$file" "$ARCHIVE_DIR/$SAFE_TITLE/$NEW_NAME"
+    done
     
-    mv -n "$file" "$NEW_NAME"
+    cd ..
 done
-cd ..
 
-# 6. Archive Teleport
-# Note: We move it into the main TV folder, but check if we need a Season folder inside?
-# For now, this mimics previous behavior: moves the folder (e.g., "Naruto") to Archive.
-if [ -d "$ARCHIVE_DIR/$NEW_FOLDER" ]; then
-    echo "📂 Merging with existing series in Archive..."
-    cp -ruv "$NEW_FOLDER"/* "$ARCHIVE_DIR/$NEW_FOLDER/"
-    rm -rf "$NEW_FOLDER"
-else
-    echo "🚚 Moving new series to Archive..."
-    mv "$NEW_FOLDER" "$ARCHIVE_DIR/"
-fi
+# 3. Cleanup & Scan
+rm -rf "$TEMP_DIR"
 
-# 7. Refresh Plex (Server Only Check)
+echo "=== Refreshing Plex TV Library... ==="
 if [ -f "/usr/lib/plexmediaserver/Plex Media Scanner" ]; then
-    echo "=== Refreshing Plex TV Library... ==="
     export LD_LIBRARY_PATH=/usr/lib/plexmediaserver
     "/usr/lib/plexmediaserver/Plex Media Scanner" --scan --refresh --section 2
 else
-    echo "Skipping Plex scan (Scanner not found on this machine)."
+    echo "Skipping Plex scan (Scanner not found)."
 fi
 
-echo "=== Done. Files are ready for Plex. ==="
+echo "=== Batch Complete. ==="
