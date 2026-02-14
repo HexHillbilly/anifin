@@ -10,82 +10,77 @@ if ! command -v jq &> /dev/null; then
     exit 1
 fi
 
-echo "=== Hillbilly Hexed Ani-Plex (Auto-Pilot) ==="
+echo "=== Hillbilly Hexed Ani-Plex (Smart-Season Edition) ==="
 read -p "Enter Anime Name (exact if possible): " SHOW_QUERY
 
 # --- STEP 0: SMART METADATA LOOKUP ---
-echo "📡  Querying MyAnimeList for episode data..."
-# Use Jikan API to find the show
+echo "📡  Querying MyAnimeList..."
 JSON_DATA=$(curl -s --get --data-urlencode "q=$SHOW_QUERY" --data "limit=1" "https://api.jikan.moe/v4/anime")
 
-# Extract info using jq
-DETECTED_TITLE=$(echo "$JSON_DATA" | jq -r '.data[0].title')
+# Extract Raw Title
+RAW_TITLE=$(echo "$JSON_DATA" | jq -r '.data[0].title')
 TOTAL_EPS=$(echo "$JSON_DATA" | jq -r '.data[0].episodes')
-STATUS=$(echo "$JSON_DATA" | jq -r '.data[0].status')
+if [ "$TOTAL_EPS" == "null" ]; then TOTAL_EPS="Unknown"; fi
 
-# Handle "null" episodes (for ongoing shows)
-if [ "$TOTAL_EPS" == "null" ]; then
-    TOTAL_EPS="Unknown (Ongoing)"
+# --- STEP 0.5: AUTO-SEASON DETECTION ---
+# Defaults
+CLEAN_TITLE="$RAW_TITLE"
+SEASON_NUM="01"
+
+# Regex checks for "Season X", "Xnd Season", etc.
+if [[ "$RAW_TITLE" =~ (.*)\ [Ss]eason\ ([0-9]+) ]]; then
+    # Matches "Title Season 2"
+    CLEAN_TITLE="${BASH_REMATCH[1]}"
+    SEASON_NUM=$(printf "%02d" "${BASH_REMATCH[2]}")
+elif [[ "$RAW_TITLE" =~ (.*)\ ([0-9]+)(st|nd|rd|th)\ [Ss]eason ]]; then
+    # Matches "Title 2nd Season"
+    CLEAN_TITLE="${BASH_REMATCH[1]}"
+    SEASON_NUM=$(printf "%02d" "${BASH_REMATCH[2]}")
+elif [[ "$RAW_TITLE" =~ (.*):\ [Ss]eason\ ([0-9]+) ]]; then
+    # Matches "Title: Season 2"
+    CLEAN_TITLE="${BASH_REMATCH[1]}"
+    SEASON_NUM=$(printf "%02d" "${BASH_REMATCH[2]}")
 fi
 
-echo "------------------------------------------------"
-echo "🎯  Identified: $DETECTED_TITLE"
-echo "📊  Status: $STATUS"
-echo "🎞️   Episodes Available: $TOTAL_EPS"
-echo "------------------------------------------------"
-# --------------------------------------
+# Trim trailing whitespace/colons from Clean Title
+CLEAN_TITLE=$(echo "$CLEAN_TITLE" | sed 's/[:[:space:]]*$//')
 
-# 1. Episode Range with CANCEL option
+echo "------------------------------------------------"
+echo "🎯  Target: $CLEAN_TITLE"
+echo "📅  Detected Season: $SEASON_NUM"
+echo "🎞️   Episodes: $TOTAL_EPS"
+echo "------------------------------------------------"
+
+# 1. Inputs
 read -p "Episode Range (e.g., 1-$TOTAL_EPS, or 'q' to quit): " EP_RANGE
+if [[ "$EP_RANGE" =~ ^[Qq]$ ]]; then echo "🚫 Cancelled."; exit 0; fi
 
-if [[ "$EP_RANGE" == "q" || "$EP_RANGE" == "Q" ]]; then
-    echo "🚫 Cancelled by user."
-    exit 0
-fi
-
-# 2. Dub/Sub Preference
 read -p "Prefer Dubbed audio? [Y/n]: " PREFER_DUB
-# Default to Yes if empty
 PREFER_DUB=${PREFER_DUB:-y}
 
-# 3. Setup Workspace
+# 2. Setup Workspace
 echo "🧹  Cleaning workspace..."
 rm -rf "$TEMP_DIR"
 mkdir -p "$TEMP_DIR"
 cd "$TEMP_DIR" || exit
 
-# 4. Attempt Dub Download (Conditional)
+# 3. Download Logic
 NEW_FOLDER=""
-
 if [[ "$PREFER_DUB" =~ ^[Yy]$ ]]; then
-    echo "------------------------------------------------"
-    echo "🔍 Attempting DUB download for: $SHOW_QUERY"
-    echo "------------------------------------------------"
+    echo "🔍 Attempting DUB download..."
     ani-cli --dub -d -e "$EP_RANGE" "$SHOW_QUERY"
-    
-    # Check if successful
     NEW_FOLDER=$(ls -td */ 2>/dev/null | head -n 1 | sed 's/\///')
 else
-    echo "⏩  Skipping Dub check (User requested Sub only)."
+    echo "⏩  Skipping Dub check."
 fi
 
-# 5. Sub Download (Fallback or Primary)
 if [ -z "$NEW_FOLDER" ]; then
-    if [[ "$PREFER_DUB" =~ ^[Yy]$ ]]; then
-        echo "------------------------------------------------"
-        echo "⚠️  Dub not found (or failed). Attempting SUB version..."
-        echo "------------------------------------------------"
-    else
-        echo "------------------------------------------------"
-        echo "🔍 Attempting SUB download for: $SHOW_QUERY"
-        echo "------------------------------------------------"
-    fi
-    
+    echo "🔍 Attempting SUB download..."
     ani-cli -d -e "$EP_RANGE" "$SHOW_QUERY"
     NEW_FOLDER=$(ls -td */ 2>/dev/null | head -n 1 | sed 's/\///')
 fi
 
-# 6. Final Failure Check
+# 4. Final Failure Check
 if [ -z "$NEW_FOLDER" ]; then
     echo "❌ CRITICAL ERROR: Could not download '$SHOW_QUERY'."
     exit 1
@@ -93,17 +88,31 @@ fi
 
 echo "✅ Download confirmed. Processing: $NEW_FOLDER"
 
-# 7. Run the Librarian (plexify)
+# 5. THE RENAMER (Uses Clean Title & Detected Season)
 cd "$NEW_FOLDER" || exit
-if command -v plexify &> /dev/null; then
-    echo "Running Plexify..."
-    plexify
-else
-    echo "⚠️  Warning: 'plexify' command not found. Skipping rename."
-fi
+echo "🏷️  Renaming to: $CLEAN_TITLE - s${SEASON_NUM}eXX..."
+
+for file in *.{mp4,mkv}; do
+    [ -e "$file" ] || continue
+    
+    # Extract Episode Number (last sequence of digits)
+    EP_NUM=$(echo "$file" | grep -oE '[0-9]+' | tail -n 1)
+    EP_NUM_PAD=$(printf "%02d" $EP_NUM)
+    EXT="${file##*.}"
+    
+    # Format: Title - s01e01.mp4
+    NEW_NAME="${CLEAN_TITLE} - s${SEASON_NUM}e${EP_NUM_PAD}.${EXT}"
+    
+    # Sanitize bad chars (slashes, colons)
+    NEW_NAME=$(echo "$NEW_NAME" | tr -d ':/\\')
+    
+    mv -n "$file" "$NEW_NAME"
+done
 cd ..
 
-# 8. Teleport to Archive
+# 6. Archive Teleport
+# Note: We move it into the main TV folder, but check if we need a Season folder inside?
+# For now, this mimics previous behavior: moves the folder (e.g., "Naruto") to Archive.
 if [ -d "$ARCHIVE_DIR/$NEW_FOLDER" ]; then
     echo "📂 Merging with existing series in Archive..."
     cp -ruv "$NEW_FOLDER"/* "$ARCHIVE_DIR/$NEW_FOLDER/"
@@ -113,7 +122,7 @@ else
     mv "$NEW_FOLDER" "$ARCHIVE_DIR/"
 fi
 
-# 9. Refresh Plex (Server Only Check)
+# 7. Refresh Plex (Server Only Check)
 if [ -f "/usr/lib/plexmediaserver/Plex Media Scanner" ]; then
     echo "=== Refreshing Plex TV Library... ==="
     export LD_LIBRARY_PATH=/usr/lib/plexmediaserver
@@ -122,4 +131,4 @@ else
     echo "Skipping Plex scan (Scanner not found on this machine)."
 fi
 
-echo "=== Done. Sit back and enjoy. ==="
+echo "=== Done. Files are ready for Plex. ==="
