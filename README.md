@@ -35,13 +35,13 @@ On Alpine (Laptop)
 apk add bash curl jq
 # (Then follow the steps above)
 ```
-🎮 Usage
+## 🎮 Usage
 Simply run the command:
 
 ```Bash
 ani-plex
 ```
-Workflow
+## Workflow
 Query: Enter the anime name (e.g., Attack on Titan Season 3).
 
 Verify: The script identifies the show, detects "Season 03", and shows total episodes.
@@ -50,7 +50,7 @@ Select: Enter the range (e.g., 1-12).
 
 Process: The script loops through the range. It skips episodes you already have and downloads the missing ones.
 
-⚙️ Configuration
+## ⚙️ Configuration
 Edit the variables at the top of the script to match your storage paths:
 
 ```Bash
