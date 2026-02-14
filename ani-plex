@@ -4,53 +4,122 @@
 ARCHIVE_DIR="/mnt/archive_big/Videos/Videos/TV"
 TEMP_DIR="$HOME/Downloads/anime_temp"
 
+# Dependencies Check
+if ! command -v jq &> /dev/null; then
+    echo "❌ Error: 'jq' is not installed. Please install it (apk add jq)."
+    exit 1
+fi
+
 echo "=== Hillbilly Hexed Ani-Plex (Auto-Pilot) ==="
 read -p "Enter Anime Name (exact if possible): " SHOW_QUERY
-read -p "Episode Range (e.g., 1-26): " EP_RANGE
 
+# --- STEP 0: SMART METADATA LOOKUP ---
+echo "📡  Querying MyAnimeList for episode data..."
+# Use Jikan API to find the show
+JSON_DATA=$(curl -s --get --data-urlencode "q=$SHOW_QUERY" --data "limit=1" "https://api.jikan.moe/v4/anime")
+
+# Extract info using jq
+DETECTED_TITLE=$(echo "$JSON_DATA" | jq -r '.data[0].title')
+TOTAL_EPS=$(echo "$JSON_DATA" | jq -r '.data[0].episodes')
+STATUS=$(echo "$JSON_DATA" | jq -r '.data[0].status')
+
+# Handle "null" episodes (for ongoing shows)
+if [ "$TOTAL_EPS" == "null" ]; then
+    TOTAL_EPS="Unknown (Ongoing)"
+fi
+
+echo "------------------------------------------------"
+echo "🎯  Identified: $DETECTED_TITLE"
+echo "📊  Status: $STATUS"
+echo "🎞️   Episodes Available: $TOTAL_EPS"
+echo "------------------------------------------------"
+# --------------------------------------
+
+# 1. Episode Range with CANCEL option
+read -p "Episode Range (e.g., 1-$TOTAL_EPS, or 'q' to quit): " EP_RANGE
+
+if [[ "$EP_RANGE" == "q" || "$EP_RANGE" == "Q" ]]; then
+    echo "🚫 Cancelled by user."
+    exit 0
+fi
+
+# 2. Dub/Sub Preference
+read -p "Prefer Dubbed audio? [Y/n]: " PREFER_DUB
+# Default to Yes if empty
+PREFER_DUB=${PREFER_DUB:-y}
+
+# 3. Setup Workspace
+echo "🧹  Cleaning workspace..."
+rm -rf "$TEMP_DIR"
 mkdir -p "$TEMP_DIR"
-cd "$TEMP_DIR"
+cd "$TEMP_DIR" || exit
 
-# 1. Attempt Dub Download
-echo "Searching for DUB version of $SHOW_QUERY..."
-ani-cli --dub -d -e "$EP_RANGE" "$SHOW_QUERY"
+# 4. Attempt Dub Download (Conditional)
+NEW_FOLDER=""
 
-# 2. Check if a folder was actually created. If not, try SUB.
-NEW_FOLDER=$(ls -td */ 2>/dev/null | head -n 1 | sed 's/\///')
+if [[ "$PREFER_DUB" =~ ^[Yy]$ ]]; then
+    echo "------------------------------------------------"
+    echo "🔍 Attempting DUB download for: $SHOW_QUERY"
+    echo "------------------------------------------------"
+    ani-cli --dub -d -e "$EP_RANGE" "$SHOW_QUERY"
+    
+    # Check if successful
+    NEW_FOLDER=$(ls -td */ 2>/dev/null | head -n 1 | sed 's/\///')
+else
+    echo "⏩  Skipping Dub check (User requested Sub only)."
+fi
 
+# 5. Sub Download (Fallback or Primary)
 if [ -z "$NEW_FOLDER" ]; then
-    echo "Dub not found or download failed. Attempting SUB version..."
+    if [[ "$PREFER_DUB" =~ ^[Yy]$ ]]; then
+        echo "------------------------------------------------"
+        echo "⚠️  Dub not found (or failed). Attempting SUB version..."
+        echo "------------------------------------------------"
+    else
+        echo "------------------------------------------------"
+        echo "🔍 Attempting SUB download for: $SHOW_QUERY"
+        echo "------------------------------------------------"
+    fi
+    
     ani-cli -d -e "$EP_RANGE" "$SHOW_QUERY"
     NEW_FOLDER=$(ls -td */ 2>/dev/null | head -n 1 | sed 's/\///')
 fi
 
-# 3. Final Check
+# 6. Final Failure Check
 if [ -z "$NEW_FOLDER" ]; then
-    echo "Error: Could not find or download $SHOW_QUERY."
+    echo "❌ CRITICAL ERROR: Could not download '$SHOW_QUERY'."
     exit 1
 fi
 
-echo "Success. Found folder: $NEW_FOLDER"
+echo "✅ Download confirmed. Processing: $NEW_FOLDER"
 
-# 4. Run the Librarian (plexify)
-cd "$NEW_FOLDER"
-plexify
+# 7. Run the Librarian (plexify)
+cd "$NEW_FOLDER" || exit
+if command -v plexify &> /dev/null; then
+    echo "Running Plexify..."
+    plexify
+else
+    echo "⚠️  Warning: 'plexify' command not found. Skipping rename."
+fi
 cd ..
 
-# 5. Teleport to Archive
+# 8. Teleport to Archive
 if [ -d "$ARCHIVE_DIR/$NEW_FOLDER" ]; then
-    echo "Merging with existing series in Archive..."
-    # -n prevents overwriting existing episodes, -v shows progress
-    cp -rvn "$NEW_FOLDER"/* "$ARCHIVE_DIR/$NEW_FOLDER/"
+    echo "📂 Merging with existing series in Archive..."
+    cp -ruv "$NEW_FOLDER"/* "$ARCHIVE_DIR/$NEW_FOLDER/"
     rm -rf "$NEW_FOLDER"
 else
-    echo "Moving new series to Archive..."
+    echo "🚚 Moving new series to Archive..."
     mv "$NEW_FOLDER" "$ARCHIVE_DIR/"
 fi
 
-# 6. Refresh Plex
-echo "=== Refreshing Plex TV Library... ==="
-export LD_LIBRARY_PATH=/usr/lib/plexmediaserver
-/usr/lib/plexmediaserver/Plex\ Media\ Scanner --scan --refresh --section 2
+# 9. Refresh Plex (Server Only Check)
+if [ -f "/usr/lib/plexmediaserver/Plex Media Scanner" ]; then
+    echo "=== Refreshing Plex TV Library... ==="
+    export LD_LIBRARY_PATH=/usr/lib/plexmediaserver
+    "/usr/lib/plexmediaserver/Plex Media Scanner" --scan --refresh --section 2
+else
+    echo "Skipping Plex scan (Scanner not found on this machine)."
+fi
 
 echo "=== Done. Sit back and enjoy. ==="
