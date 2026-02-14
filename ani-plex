@@ -1,0 +1,56 @@
+#!/bin/bash
+
+# Configuration
+ARCHIVE_DIR="/mnt/archive_big/Videos/Videos/TV"
+TEMP_DIR="$HOME/Downloads/anime_temp"
+
+echo "=== Hillbilly Hexed Ani-Plex (Auto-Pilot) ==="
+read -p "Enter Anime Name (exact if possible): " SHOW_QUERY
+read -p "Episode Range (e.g., 1-26): " EP_RANGE
+
+mkdir -p "$TEMP_DIR"
+cd "$TEMP_DIR"
+
+# 1. Attempt Dub Download
+echo "Searching for DUB version of $SHOW_QUERY..."
+ani-cli --dub -d -e "$EP_RANGE" "$SHOW_QUERY"
+
+# 2. Check if a folder was actually created. If not, try SUB.
+NEW_FOLDER=$(ls -td */ 2>/dev/null | head -n 1 | sed 's/\///')
+
+if [ -z "$NEW_FOLDER" ]; then
+    echo "Dub not found or download failed. Attempting SUB version..."
+    ani-cli -d -e "$EP_RANGE" "$SHOW_QUERY"
+    NEW_FOLDER=$(ls -td */ 2>/dev/null | head -n 1 | sed 's/\///')
+fi
+
+# 3. Final Check
+if [ -z "$NEW_FOLDER" ]; then
+    echo "Error: Could not find or download $SHOW_QUERY."
+    exit 1
+fi
+
+echo "Success. Found folder: $NEW_FOLDER"
+
+# 4. Run the Librarian (plexify)
+cd "$NEW_FOLDER"
+plexify
+cd ..
+
+# 5. Teleport to Archive
+if [ -d "$ARCHIVE_DIR/$NEW_FOLDER" ]; then
+    echo "Merging with existing series in Archive..."
+    # -n prevents overwriting existing episodes, -v shows progress
+    cp -rvn "$NEW_FOLDER"/* "$ARCHIVE_DIR/$NEW_FOLDER/"
+    rm -rf "$NEW_FOLDER"
+else
+    echo "Moving new series to Archive..."
+    mv "$NEW_FOLDER" "$ARCHIVE_DIR/"
+fi
+
+# 6. Refresh Plex
+echo "=== Refreshing Plex TV Library... ==="
+export LD_LIBRARY_PATH=/usr/lib/plexmediaserver
+/usr/lib/plexmediaserver/Plex\ Media\ Scanner --scan --refresh --section 2
+
+echo "=== Done. Sit back and enjoy. ==="
