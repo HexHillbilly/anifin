@@ -29,8 +29,8 @@ cd ani-plex
 # 2. Install to system path
 sudo cp ani-plex /usr/local/bin/
 sudo chmod +x /usr/local/bin/ani-plex
-On Alpine (Laptop)
 ```
+On Alpine (Laptop)
 ```Bash
 apk add bash curl jq
 # (Then follow the steps above)
