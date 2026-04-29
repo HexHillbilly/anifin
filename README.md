@@ -1,7 +1,7 @@
-# 🎬 Ani-Plex (Smart Librarian Edition)
-> **Automated Anime Downloader & Manager for LuckyXP**
+# 🎬 Anifin (Smart Librarian Edition)
+> **Automated Anime Downloader & Manager**
 
-Ani-Plex is a "Smart Wrapper" for `ani-cli` designed to automate the downloading, renaming, and organizing of anime into a Plex-ready file structure.
+Anifin is a "Smart Wrapper" for `ani-cli` designed to automate the downloading, renaming, and organizing of anime into a Plex-ready file structure.
 
 ## 🚀 Features
 * **🧠 Smart Metadata:** Queries the **Jikan (MyAnimeList) API** to fetch episode counts and standardize titles.
@@ -9,7 +9,7 @@ Ani-Plex is a "Smart Wrapper" for `ani-cli` designed to automate the downloading
 * **📅 Auto-Season Detection:** Regex logic detects "Season X" in titles, strips the suffix, and sets the `sXX` tag.
 * **🗣️ Dub/Sub Fallback:** Prioritizes Dubs; automatically falls back to Subtitles if the Dub fails.
 * **🏷️ Plex-Standard Renaming:** Renames files to `Show Title - sXXeYY.mp4`.
-* **📂 Archive Integration:** Moves files directly to `/mnt/archive_big/Videos/Videos/TV/{CleanTitle}/`.
+* **📂 Archive Integration:** Moves files directly to your designated media library folder.
 
 ## 🛠️ Prerequisites
 Ensure these are installed on your system:
@@ -20,15 +20,15 @@ Ensure these are installed on your system:
 
 ## 📦 Installation
 
-### On Manjaro / Arch (Server)
+### On Linux (Server / Desktop)
 ```Bash
 # 1. Clone the repo
-git clone [http://git.lucky.lan/Lagoon/ani-plex.git](http://git.lucky.lan/Lagoon/ani-plex.git)
-cd ani-plex
+git clone [https://github.com/HexHillbilly/anifin.git](https://github.com/HexHillbilly/anifin.git)
+cd anifin
 
-# 2. Install to system path
-sudo cp ani-plex /usr/local/bin/
-sudo chmod +x /usr/local/bin/ani-plex
+# 2. Make executable and install to system path
+chmod +x anifin
+sudo cp anifin /usr/local/bin/
 ```
 On Alpine (Laptop)
 ```Bash
@@ -57,3 +57,5 @@ Edit the variables at the top of the script to match your storage paths:
 ARCHIVE_DIR="/mnt/archive_big/Videos/Videos/TV"
 TEMP_DIR="$HOME/Downloads/anime_temp"
 ```
+
+Disclaimer: Anifin is an automation wrapper for ani-cli. The creator of this script hosts no content and is not responsible for the media accessed via third-party tools.

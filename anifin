@@ -1,7 +1,7 @@
 #!/bin/bash
 
 # Configuration
-ARCHIVE_DIR="/mnt/archive_big/Videos/Videos/TV"
+ARCHIVE_DIR="/path/to/your/tv_library"
 TEMP_DIR="$HOME/Downloads/anime_temp"
 
 # Dependencies Check
@@ -12,7 +12,7 @@ for cmd in jq curl seq; do
     fi
 done
 
-echo "=== Hillbilly Hexed Ani-Plex (Smart Manager v5.3) ==="
+echo "=== Hillbilly Hexed Anifin (Smart Manager v5.3) ==="
 read -p "Enter Anime Name (MAL Search): " USER_QUERY
 
 # --- STEP 0: SMART METADATA LOOKUP (MAL) ---
